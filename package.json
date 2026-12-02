@@ -6,6 +6,7 @@
   "description": "SAP UI5 browser testing agent driven by Azure OpenAI",
   "scripts": {
     "start": "node src/index.js",
+    "browser:install": "playwright install chromium",
     "test": "node --test"
   },
   "engines": {
@@ -14,6 +15,6 @@
   "dependencies": {
     "dotenv": "^16.4.7",
     "openai": "^6.0.0",
-    "puppeteer": "^24.0.0"
+    "playwright": "^1.58.0"
   }
 }

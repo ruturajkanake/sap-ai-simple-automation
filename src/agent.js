@@ -26,7 +26,7 @@ async function extractInteractiveElements(page) {
   const elements = [];
   const frames = page.frames();
 
-  // A number of SAP login/content dialogs are embedded in iframes. Puppeteer
+  // A number of SAP login/content dialogs are embedded in iframes. Playwright
   // can evaluate in same- and cross-origin frames through CDP, while ordinary
   // page.evaluate() sees only the top document.
   for (const [frameIndex, frame] of frames.entries()) {
@@ -228,14 +228,14 @@ async function performAction(page, action, element, frame) {
     const target = await frame.$(selector);
     if (!target) return { executed: false, result: 'target_disappeared_before_execution' };
     if (action.action === 'click') {
-      console.log(`[Puppeteer] clicking #${action.target_id} (${describeTarget(element)})`);
+      console.log(`[Playwright] clicking #${action.target_id} (${describeTarget(element)})`);
     } else if (action.action === 'type') {
-      console.log(`[Puppeteer] typing into #${action.target_id} (${describeTarget(element)}), source: ${describeTextSource(action.text_value)}`);
+      console.log(`[Playwright] typing into #${action.target_id} (${describeTarget(element)}), source: ${describeTextSource(action.text_value)}`);
     } else if (action.action === 'upload') {
-      console.log(`[Puppeteer] uploading to #${action.target_id} (${describeTarget(element)}), source: ${describeFileSource(action.file_path)}`);
+      console.log(`[Playwright] uploading to #${action.target_id} (${describeTarget(element)}), source: ${describeFileSource(action.file_path)}`);
     }
     // UI5 virtualized content and sticky containers can make an otherwise valid
-    // DOM node temporarily outside Puppeteer's clickable viewport.
+    // DOM node temporarily outside Playwright's clickable viewport.
     await target.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center' }));
     await sleep(100);
     if (action.action === 'click') {
@@ -243,7 +243,7 @@ async function performAction(page, action, element, frame) {
     } else if (action.action === 'type') {
       const value = resolveTextValue(action.text_value);
       await target.click({ clickCount: 1, delay: 100 });
-      // Puppeteer's key parser does not reliably accept combined strings such
+      // Explicit key events avoid platform-specific shortcut parsing issues.
       // as "Meta+A". Send the shortcut as explicit key events instead.
       const selectAllModifier = process.platform === 'darwin' ? 'Meta' : 'Control';
       await page.keyboard.down(selectAllModifier);
@@ -269,7 +269,7 @@ async function performAction(page, action, element, frame) {
     return { executed: true, result: 'executed' };
   } catch (error) {
     // A UI5 rerender can detach the node after page.$ succeeds and before
-    // Puppeteer dispatches input. Treat this as a new observation, not a test
+    // Playwright dispatches input. Treat this as a new observation, not a test
     // failure. Other browser errors still surface to preserve debuggability.
     const message = `${error?.message ?? error}`.toLowerCase();
     if (message.includes('detached frame')) {
@@ -297,7 +297,8 @@ export async function runSapTestAgent({ page, url, goal, maxSteps, model, artifa
   for (let step = 1; step <= maxSteps; step += 1) {
     const { elements, targetFrames } = await extractInteractiveElements(page);
     const screenshotPath = `${artifactDir}/step-${String(step).padStart(2, '0')}.png`;
-    const screenshot = await page.screenshot({ path: screenshotPath, fullPage: false, encoding: 'base64' });
+    const screenshotBuffer = await page.screenshot({ path: screenshotPath, fullPage: false, type: 'png' });
+    const screenshot = screenshotBuffer.toString('base64');
     const recentHistory = history.slice(-6).map(({ action, result }) => ({ action, result }));
     const prompt = `You are an SAP UI5 test agent. Complete this testing goal:\n${goal}\n\n` +
       `Current URL: ${page.url()}\nStep ${step} of ${maxSteps}.\n` +
