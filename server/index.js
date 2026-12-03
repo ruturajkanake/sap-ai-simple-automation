@@ -125,7 +125,10 @@ async function runAgent(request, response) {
       password: credentials.SAP_PASSWORD,
       finish: async (code, lines) => {
         const artifactDir = lines.map((line) => /^Test \w+\. Artifacts: (.+)$/.exec(line)?.[1]).findLast(Boolean);
-        if (code !== 0) return { ok: false, artifactDir };
+        if (code !== 0) {
+          const result = await fs.readFile(path.join(artifactDir ?? '', 'result.json'), 'utf8').then(JSON.parse).catch(() => ({}));
+          return { ok: false, artifactDir, error: result.reason };
+        }
         try {
           const saved = await saveScript({ name: name.replace(/\s+/g, ' ').slice(0, 80), url: url.href, artifactDir, recorderFile });
           return { ok: true, artifactDir, savedId: saved };

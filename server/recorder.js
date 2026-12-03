@@ -38,17 +38,20 @@ function watchPage(page) {
   return page;
 }
 
+function watchContext(context) {
+  const newPage = context.newPage.bind(context);
+  context.newPage = async () => watchPage(await newPage());
+  return context;
+}
+
 for (const method of ['launch', 'connectOverCDP']) {
   const open = chromium[method].bind(chromium);
   chromium[method] = async (...args) => {
     const browser = await open(...args);
     const newContext = browser.newContext.bind(browser);
-    browser.newContext = async (...contextArgs) => {
-      const context = await newContext(...contextArgs);
-      const newPage = context.newPage.bind(context);
-      context.newPage = async () => watchPage(await newPage());
-      return context;
-    };
+    browser.newContext = async (...contextArgs) => watchContext(await newContext(...contextArgs));
     return browser;
   };
 }
+const launchPersistentContext = chromium.launchPersistentContext.bind(chromium);
+chromium.launchPersistentContext = async (...args) => watchContext(await launchPersistentContext(...args));

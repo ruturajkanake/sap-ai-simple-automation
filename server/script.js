@@ -1,3 +1,4 @@
+import { replaceSavePickerWithDownload } from '../src/agent.js';
 import { literal, toCode } from './locators.js';
 
 const SECRET = /^\$([A-Z_][A-Z0-9_]*)$/;
@@ -54,6 +55,9 @@ function render(meta, steps) {
 // Replays the recorded actions without AI. It fails when an action cannot be
 // performed; it does not re-check expected results. Add assertions where needed.
 import 'dotenv/config';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { chromium } from 'playwright';
 
 function env(name) {
@@ -63,16 +67,37 @@ function env(name) {
 }
 
 const { PLAYWRIGHT_CDP_URL, PLAYWRIGHT_EXECUTABLE_PATH, PLAYWRIGHT_BROWSER_CHANNEL, HEADLESS } = process.env;
-const browser = PLAYWRIGHT_CDP_URL
-  ? await chromium.connectOverCDP(PLAYWRIGHT_CDP_URL)
-  : await chromium.launch({
+const contextOptions = { viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 };
+// Temporary profile that downloads PDFs instead of opening Chrome's viewer.
+const profileDir = PLAYWRIGHT_CDP_URL ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'sap-agent-profile-'));
+if (profileDir) {
+  fs.mkdirSync(path.join(profileDir, 'Default'));
+  fs.writeFileSync(path.join(profileDir, 'Default', 'Preferences'), JSON.stringify({
+    plugins: { always_open_pdf_externally: true },
+    download: { prompt_for_download: false }
+  }));
+}
+const browser = PLAYWRIGHT_CDP_URL ? await chromium.connectOverCDP(PLAYWRIGHT_CDP_URL) : undefined;
+const context = browser
+  ? await browser.newContext(contextOptions)
+  : await chromium.launchPersistentContext(profileDir, {
+      ...contextOptions,
       headless: HEADLESS !== 'false',
       ...(PLAYWRIGHT_EXECUTABLE_PATH
         ? { executablePath: PLAYWRIGHT_EXECUTABLE_PATH }
         : { channel: PLAYWRIGHT_BROWSER_CHANNEL || 'chrome' })
     });
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
+// Turns Chrome's file-system Save As picker into a normal download.
+await context.addInitScript(${replaceSavePickerWithDownload.toString().replace(/^export /, '')});
+// Keep downloads: Playwright deletes them when the browser closes.
+const saves = [];
+context.on('page', (opened) => opened.on('download', (download) => {
+  const file = \`artifacts/replay-downloads/\${Date.now()}-\${download.suggestedFilename()}\`;
+  saves.push(download.saveAs(file).then(() => console.log(\`Downloaded \${file}\`)));
+}));
+const initialPages = context.pages();
 const page = await context.newPage();
+await Promise.all(initialPages.map((initialPage) => initialPage.close()));
 
 async function enter(target, value) {
   await target.click();
@@ -93,8 +118,10 @@ try {
 ${steps.map(({ title, code }) => `  await step(${literal(title)}, async () => {\n${code.map((line) => `    ${line}`).join('\n')}\n  });`).join('\n')}
   console.log('Replay finished.');
 } finally {
+  await Promise.allSettled(saves);
   await context.close().catch(() => {});
-  await browser.close();
+  if (browser) await browser.close();
+  if (profileDir) fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 `;
 }

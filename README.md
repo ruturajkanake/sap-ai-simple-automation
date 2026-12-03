@@ -69,7 +69,7 @@ Credentials are sent to the browser only as `$ENV_VAR` references; Azure OpenAI 
 
 ## Local Chrome
 
-The default setup launches a new local Chrome window with a temporary browser profile. Every run also uses a fresh non-persistent browser context, so cookies and site storage are not reused between runs.
+The default setup launches a new local Chrome window with a new temporary browser profile, deleted when the run ends, so cookies and site storage are not reused between runs.
 
 ```dotenv
 PLAYWRIGHT_BROWSER_CHANNEL=chrome
@@ -144,6 +144,14 @@ For an `upload` action, the agent accepts any complete uppercase `$NAME` referen
 The extractor includes iframe documents, so authentication and content modals rendered inside a frame appear in the action list and execute in the correct frame.
 
 If navigation replaces a selected iframe after the snapshot, the agent treats the detached frame as a stale target and re-observes all frames instead of terminating.
+
+## Downloads
+
+Files the application downloads are saved to `artifacts/<run>/downloads/` and listed in `result.json`. The agent is told which files have downloaded, so it does not trigger the same export again. A run stops if the agent tries the same action on the same element a fourth time in a row.
+
+A launched Chrome never asks where to save. Each run gets a temporary profile, deleted afterwards, that downloads PDFs instead of opening them in Chrome's PDF viewer; that viewer's download button always shows a Save As window. Pages that save files through Chrome's file-system Save As picker (`showSaveFilePicker`) get an ordinary download instead. Saved replay scripts do the same. In `PLAYWRIGHT_CDP_URL` mode only the picker replacement applies, and PDFs follow your own Chrome's settings.
+
+If a Save As window still appears, a Chrome policy may force it: check `chrome://policy` for `PromptForDownloadLocation`.
 
 ## Safety notes
 

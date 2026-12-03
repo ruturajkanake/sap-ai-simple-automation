@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
-import { stat } from 'node:fs/promises';
-import { resolve as resolvePath } from 'node:path';
+import { mkdir, stat } from 'node:fs/promises';
+import { basename, join as joinPath, resolve as resolvePath } from 'node:path';
 import { buildDomTree } from './dom-tree.js';
 
 const ACTION_SCHEMA = {
@@ -20,6 +20,97 @@ const ACTION_SCHEMA = {
 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const MAX_FAIL_RECHECKS = 2;
+// The same action on the same element this many times in a row ends the run.
+// A download or browser dialog leaves the page unchanged, which otherwise
+// makes the model retry indefinitely.
+const MAX_REPEATS = 4;
+
+/**
+ * Runs in every page. Some web apps save files through Chrome's file-system
+ * Save As picker (showSaveFilePicker), a native window the agent cannot see or
+ * answer. This replaces it with an ordinary download, which Playwright saves.
+ */
+export function replaceSavePickerWithDownload() {
+  if (typeof window.showSaveFilePicker !== 'function' || window.__sapAgentSavePicker) return;
+  window.__sapAgentSavePicker = true;
+  window.showSaveFilePicker = async (options = {}) => {
+    const name = options.suggestedName || 'download';
+    let chunks = [];
+    return {
+      kind: 'file',
+      name,
+      getFile: async () => new File(chunks, name),
+      queryPermission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      isSameEntry: async () => false,
+      createWritable: async () => ({
+        async write(data) {
+          if (data && typeof data === 'object' && 'type' in data && !(data instanceof Blob)) {
+            if (data.type === 'write') chunks.push(data.data);
+            if (data.type === 'truncate' && data.size === 0) chunks = [];
+            return;
+          }
+          chunks.push(data);
+        },
+        async seek() {},
+        async truncate(size) {
+          if (size === 0) chunks = [];
+        },
+        async close() {
+          const link = document.createElement('a');
+          link.href = URL.createObjectURL(new Blob(chunks));
+          link.download = name;
+          document.body.append(link);
+          link.click();
+          link.remove();
+        },
+        async abort() {}
+      })
+    };
+  };
+}
+
+/**
+ * Saves every download from the test's pages into artifacts/<run>/downloads.
+ * Playwright otherwise keeps them in a temporary folder that is deleted when
+ * the browser closes, and the model cannot see that a download happened.
+ */
+function watchDownloads(page, artifactDir) {
+  const files = [];
+  const pending = new Set();
+  const folder = joinPath(artifactDir, 'downloads');
+  const onDownload = (download) => {
+    const entry = { file: download.suggestedFilename(), status: 'in progress' };
+    files.push(entry);
+    const target = joinPath(folder, `${files.length}-${basename(entry.file) || 'download'}`);
+    console.log(`[Playwright] download started: ${entry.file}`);
+    const save = (async () => {
+      try {
+        await mkdir(folder, { recursive: true });
+        await download.saveAs(target);
+        Object.assign(entry, { status: 'saved', path: target });
+        console.log(`[Playwright] download saved: ${target}`);
+      } catch (error) {
+        Object.assign(entry, { status: 'failed', error: (await download.failure().catch(() => null)) || error.message });
+        console.warn(`[Playwright] download failed: ${entry.file} (${entry.error})`);
+      }
+    })();
+    pending.add(save);
+    save.finally(() => pending.delete(save));
+  };
+  const watch = (target) => target.on('download', onDownload);
+  const context = page.context();
+  context.pages().forEach(watch);
+  context.on('page', watch);
+  return {
+    files,
+    async stop() {
+      context.off('page', watch);
+      context.pages().forEach((target) => target.off('download', onDownload));
+      await Promise.race([Promise.allSettled([...pending]), sleep(30_000)]);
+    }
+  };
+}
 
 async function extractInteractiveElements(page) {
   const targetFrames = new Map();
@@ -282,11 +373,25 @@ async function performAction(page, action, element, frame) {
   }
 }
 
-export async function runSapTestAgent({ page, url, goal, maxSteps, model, artifactDir }) {
+export async function runSapTestAgent(options) {
+  await options.page.context().addInitScript(replaceSavePickerWithDownload);
+  const downloads = watchDownloads(options.page, options.artifactDir);
+  let result;
+  try {
+    result = await runAgentLoop({ ...options, downloads: downloads.files });
+  } finally {
+    await downloads.stop();
+  }
+  return downloads.files.length ? { ...result, downloads: downloads.files } : result;
+}
+
+async function runAgentLoop({ page, url, goal, maxSteps, model, artifactDir, downloads }) {
   const client = getAzureOpenAIClient();
   if (!model) throw new Error('AZURE_OPENAI_DEPLOYMENT is required. AZURE_OPENAI_MODEL is accepted as an alias.');
   const history = [];
   let failRecheckCount = 0;
+  let lastActionKey;
+  let repeatCount = 0;
 
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await sleep(2_000); // initial SAP UI5 control rendering
@@ -296,11 +401,19 @@ export async function runSapTestAgent({ page, url, goal, maxSteps, model, artifa
     const screenshotPath = `${artifactDir}/step-${String(step).padStart(2, '0')}.png`;
     const screenshotBuffer = await page.screenshot({ path: screenshotPath, fullPage: false, type: 'png' });
     const screenshot = screenshotBuffer.toString('base64');
-    const recentHistory = history.slice(-6).map(({ action, result }) => ({ action, result }));
+    const recentHistory = history.slice(-6).map(({ action, result, downloads: started }) => ({ action, result, ...(started ? { downloads: started } : {}) }));
+    const downloadNote = downloads.length
+      ? `Files downloaded in this test: ${JSON.stringify(downloads.map(({ file, status }) => ({ file, status })))}. ` +
+        'A file listed here was already downloaded; do not trigger the same download again. Browser download dialogs never appear in the screenshot.\n\n'
+      : '';
+    const repeatNote = repeatCount >= 2
+      ? `Your last ${repeatCount} actions were the same. If the screen did not change, the action may have had an effect you cannot see, ` +
+        'such as a download or a browser dialog. Do not repeat it: choose a different action, done if the goal is verified, or fail.\n\n'
+      : '';
     const prompt = `You are an SAP UI5 test agent. Complete this testing goal:\n${goal}\n\n` +
       `Current URL: ${page.url()}\nStep ${step} of ${maxSteps}.\n` +
       `Interactive elements from browser-use-style buildDomTree:\n${JSON.stringify(elements)}\n\n` +
-      `Previous actions: ${JSON.stringify(recentHistory)}\n\n` +
+      `Previous actions: ${JSON.stringify(recentHistory)}\n\n${downloadNote}${repeatNote}` +
       'Choose exactly one safe next action. Use only a target_id from the current list. ' +
       'For a type action, select only an element with editable: true; never type into a link, button, or UI5 wrapper. ' +
       'For an upload action, select only an element with uploadable: true and copy a file reference such as $UPLOAD_FILE verbatim into file_path. ' +
@@ -335,14 +448,28 @@ export async function runSapTestAgent({ page, url, goal, maxSteps, model, artifa
     }
     failRecheckCount = 0;
     const selectedElement = elements.find((element) => element.id === action.target_id);
+    const actionKey = JSON.stringify([action.action, describeTarget(selectedElement), action.text_value, action.file_path]);
+    if (actionKey === lastActionKey && repeatCount + 1 >= MAX_REPEATS) {
+      const reason = `Stopped before repeating the same ${action.action} on ${describeTarget(selectedElement)} a ${MAX_REPEATS}th time.`;
+      console.warn(`Step ${step}: ${reason}`);
+      history.push({ action, result: 'stopped_repeated_action' });
+      return { status: 'fail', history, reason };
+    }
+    const downloadsBefore = downloads.length;
     const execution = await performAction(page, action, selectedElement, targetFrames.get(action.target_id));
-    history.push({ action, result: execution.result });
+    const entry = { action, result: execution.result };
+    history.push(entry);
     if (!execution.executed) {
       console.warn(`Step ${step}: ${execution.result}; rebuilding the DOM tree.`);
       await sleep(500);
       continue;
     }
+    repeatCount = actionKey === lastActionKey ? repeatCount + 1 : 1;
+    lastActionKey = actionKey;
     await sleep(2_000); // mandatory SAP UI5 async loading interval
+    if (downloads.length > downloadsBefore) {
+      entry.downloads = downloads.slice(downloadsBefore).map(({ file }) => file);
+    }
   }
   return { status: 'fail', history, reason: `Reached MAX_STEPS (${maxSteps})` };
 }

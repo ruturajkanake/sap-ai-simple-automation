@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { runSapTestAgent } from './agent.js';
@@ -96,22 +97,37 @@ const cdpUrl = process.env.PLAYWRIGHT_CDP_URL;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH;
 const browserChannel = executablePath ? undefined : (process.env.PLAYWRIGHT_BROWSER_CHANNEL || 'chrome');
 const isConnectedBrowser = Boolean(cdpUrl);
-const browser = isConnectedBrowser
-  ? await chromium.connectOverCDP(cdpUrl)
-  : await chromium.launch({
-      headless: process.env.HEADLESS !== 'false',
-      ...(browserChannel ? { channel: browserChannel } : {}),
-      ...(executablePath ? { executablePath } : {})
-    });
+const contextOptions = { viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 };
+// A launched Chrome gets a new temporary profile, deleted after the run, so
+// nothing is reused between runs. The profile makes Chrome download PDFs
+// instead of opening its PDF viewer, whose download button always shows a
+// Save As window that Playwright cannot answer.
+const profileDir = isConnectedBrowser ? undefined : await fs.mkdtemp(path.join(os.tmpdir(), 'sap-agent-profile-'));
+if (profileDir) {
+  await fs.mkdir(path.join(profileDir, 'Default'));
+  await fs.writeFile(path.join(profileDir, 'Default', 'Preferences'), JSON.stringify({
+    plugins: { always_open_pdf_externally: true },
+    download: { prompt_for_download: false }
+  }));
+}
+const browser = isConnectedBrowser ? await chromium.connectOverCDP(cdpUrl) : undefined;
 let context;
 try {
-  // Every run uses a new non-persistent context, Playwright's isolated
-  // incognito-equivalent mode. It does not reuse cookies or profile storage.
-  context = await browser.newContext({
-    viewport: { width: 1440, height: 1000 },
-    deviceScaleFactor: 1
-  });
+  // CDP mode creates a new isolated context in the existing Chrome; it does
+  // not reuse that profile's cookies or storage.
+  context = isConnectedBrowser
+    ? await browser.newContext(contextOptions)
+    : await chromium.launchPersistentContext(profileDir, {
+        ...contextOptions,
+        headless: process.env.HEADLESS !== 'false',
+        ...(browserChannel ? { channel: browserChannel } : {}),
+        ...(executablePath ? { executablePath } : {})
+      });
+  const initialPages = context.pages();
   const page = await context.newPage();
+  // A launched persistent context opens with a blank tab; close it once the
+  // test page exists so the browser window stays open.
+  await Promise.all(initialPages.map((initialPage) => initialPage.close()));
   let result;
 
   if (authentication) {
@@ -166,5 +182,7 @@ try {
   if (context) await context.close().catch(() => {});
   // With connectOverCDP, close() disconnects this client from Chrome; it does
   // not intentionally shut down the user-launched browser instance.
-  await browser.close();
+  if (browser) await browser.close();
+  // Windows can keep profile files locked briefly after Chrome exits.
+  if (profileDir) await fs.rm(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {});
 }
