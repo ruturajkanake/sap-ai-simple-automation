@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/index.js",
     "browser:install": "playwright install chromium",
-    "test": "node --test"
+    "test": "node --test",
+    "ui": "vite build ui && node server/index.js"
   },
   "engines": {
     "node": ">=22"
@@ -15,6 +16,12 @@
   "dependencies": {
     "dotenv": "^16.4.7",
     "openai": "^6.0.0",
-    "playwright": "^1.58.0"
+    "playwright": "^1.58.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.1"
   }
 }

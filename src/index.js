@@ -103,16 +103,14 @@ const browser = isConnectedBrowser
       ...(browserChannel ? { channel: browserChannel } : {}),
       ...(executablePath ? { executablePath } : {})
     });
+let context;
 try {
-  // Connecting through CDP intentionally reuses the existing Chrome profile
-  // and opens a new tab, preserving its authenticated session.
-  const context = isConnectedBrowser
-    ? browser.contexts()[0]
-    : await browser.newContext({
-        viewport: { width: 1440, height: 1000 },
-        deviceScaleFactor: 1
-      });
-  if (!context) throw new Error('No Chrome browser context was available through PLAYWRIGHT_CDP_URL.');
+  // Every run uses a new non-persistent context, Playwright's isolated
+  // incognito-equivalent mode. It does not reuse cookies or profile storage.
+  context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    deviceScaleFactor: 1
+  });
   const page = await context.newPage();
   let result;
 
@@ -165,6 +163,7 @@ try {
   console.log(`Test ${result.status}. Artifacts: ${artifactDir}`);
   process.exitCode = result.status === 'done' ? 0 : 1;
 } finally {
+  if (context) await context.close().catch(() => {});
   // With connectOverCDP, close() disconnects this client from Chrome; it does
   // not intentionally shut down the user-launched browser instance.
   await browser.close();

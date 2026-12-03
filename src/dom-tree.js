@@ -32,7 +32,7 @@ export function buildDomTree(idPrefix = '') {
   // element so click and type can use a deterministic attribute selector.
   const nodes = [...document.querySelectorAll(INTERACTIVE_SELECTOR)]
     // Native file inputs are frequently visually hidden behind a styled upload
-    // button. They remain safe and usable through Playwright's uploadFile().
+    // button. They remain safe and usable through Playwright's setInputFiles().
     .filter((element) => element.matches('input[type="file"]') || visible(element))
     .filter((element) => element.matches('input[type="file"]') || !element.closest('[aria-hidden="true"]'));
 

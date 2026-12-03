@@ -1,0 +1,58 @@
+[
+  {
+    "Test Case Name": "Production Execution - Goods Receipt for Process Order Export",
+    "Test Step Number": 1,
+    "Test Step Details": "On the Home page, use the search function to search for 'Goods Receipt for Process Order'.",
+    "Input Data": "Goods Receipt for Process Order",
+    "Expected Results": "The 'Goods Receipt for Process Order' app appears in the search results."
+  },
+  {
+    "Test Case Name": "Production Execution - Goods Receipt for Process Order Export",
+    "Test Step Number": 2,
+    "Test Step Details": "Select the first entry from the search results.",
+    "Input Data": "First search result",
+    "Expected Results": "The 'Goods Receipt for Process Order' screen opens successfully."
+  },
+  {
+    "Test Case Name": "Production Execution - Goods Receipt for Process Order Export",
+    "Test Step Number": 3,
+    "Test Step Details": "In the filter/input section, enter process order number as 'WI1' and material as '309695'.",
+    "Input Data": "Process Order: WI1, Material: 309695",
+    "Expected Results": "The values are accepted in the respective fields."
+  },
+  {
+    "Test Case Name": "Production Execution - Goods Receipt for Process Order Export",
+    "Test Step Number": 4,
+    "Test Step Details": "Execute the search/listing (press Enter or click Go if required) to display matching records.",
+    "Input Data": "Process Order: WI1, Material: 309695",
+    "Expected Results": "The list is refreshed and matching records are displayed."
+  },
+  {
+    "Test Case Name": "Production Execution - Goods Receipt for Process Order Export",
+    "Test Step Number": 5,
+    "Test Step Details": "From the top-right corner of the list, click the Export button.",
+    "Input Data": "N/A",
+    "Expected Results": "Export options are displayed and export action is initiated."
+  },
+  {
+    "Test Case Name": "Production Execution - Goods Receipt for Process Order Export",
+    "Test Step Number": 6,
+    "Test Step Details": "Export and download the file.",
+    "Input Data": "Default export format (as per system setting)",
+    "Expected Results": "The file is generated and downloaded successfully to the local system."
+  },
+  {
+    "Test Case Name": "Production Execution - Goods Receipt for Process Order Export",
+    "Test Step Number": 7,
+    "Test Step Details": "Navigate back to the Home screen.",
+    "Input Data": "N/A",
+    "Expected Results": "Home screen is displayed successfully."
+  },
+  {
+    "Test Case Name": "Production Execution - Goods Receipt for Process Order Export",
+    "Test Step Number": 8,
+    "Test Step Details": "Log out of the application.",
+    "Input Data": "N/A",
+    "Expected Results": "User is logged out successfully and returned to the sign-in page."
+  }
+]

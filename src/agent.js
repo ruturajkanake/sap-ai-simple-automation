@@ -259,12 +259,9 @@ async function performAction(page, action, element, frame) {
       await page.keyboard.press('Tab');
     } else if (action.action === 'upload') {
       const filePath = await resolveUploadFile(action.file_path);
-      await target.uploadFile(filePath);
-      // Explicitly notify UI5 controls after CDP updates the file input.
-      await target.evaluate((element) => {
-        element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-        element.dispatchEvent(new Event('change', { bubbles: true }));
-      });
+      // setInputFiles dispatches input and change itself; dispatching them again
+      // could make UI5 upload the file twice.
+      await target.setInputFiles(filePath);
     }
     return { executed: true, result: 'executed' };
   } catch (error) {

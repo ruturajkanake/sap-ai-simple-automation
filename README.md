@@ -38,6 +38,20 @@ TEST_STEPS_FILE=./test-steps.json npm start -- "https://your-sap-host.example/ho
 
 The run writes a screenshot for each decision and a `result.json` under `artifacts/`.
 
+## Web UI
+
+```bash
+npm install
+npm run ui
+```
+
+Open http://localhost:4173 (set the `UI_PORT` environment variable in your shell for another port). Enter the application URL, then a prompt or a JSON test-steps file, and optionally a username and password. The UI starts the same `src/index.js` workflow and shows each step as it runs. Azure and browser settings still come from `.env`.
+
+- Credentials entered in the UI are passed to the test process as environment variables and are not written to disk. Entering them turns on the authentication phase. `SAP_LOGIN_URL` from `.env` still applies if set; the home page is always the URL entered in the UI.
+- When a test passes, its actions are saved as a Playwright script in `saved-tests/` and listed in the sidebar. Replaying a script uses no AI. It fails if an action cannot be performed, but it does not re-check expected results, so add assertions where you need them.
+- Scripts refer to secrets as environment variables. Other typed test data and the application URL are saved as plain text.
+- The server listens only on this computer. Closing or reloading the page stops a running test.
+
 ## SAP authentication
 
 Set `SAP_AUTH_REQUIRED=true` to run an authentication phase before the test goal. The agent opens `SAP_LOGIN_URL` (or the positional URL), signs in with the configured credentials, then opens `SAP_HOME_PAGE_URL` (or the positional URL) before executing the goal.
@@ -55,14 +69,14 @@ Credentials are sent to the browser only as `$ENV_VAR` references; Azure OpenAI 
 
 ## Local Chrome
 
-The default setup launches a new local Chrome window with a temporary browser profile:
+The default setup launches a new local Chrome window with a temporary browser profile. Every run also uses a fresh non-persistent browser context, so cookies and site storage are not reused between runs.
 
 ```dotenv
 PLAYWRIGHT_BROWSER_CHANNEL=chrome
 HEADLESS=false
 ```
 
-To reuse your already-open Chrome profile and its signed-in session, enable remote debugging in Chrome, then set the CDP URL. On Windows, close Chrome first and start it from PowerShell:
+To connect to an already-running Chrome instance instead of launching a new one, enable remote debugging in Chrome, then set the CDP URL. On Windows, close Chrome first and start it from PowerShell:
 
 ```powershell
 & "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222
@@ -72,7 +86,7 @@ To reuse your already-open Chrome profile and its signed-in session, enable remo
 PLAYWRIGHT_CDP_URL=http://127.0.0.1:9222
 ```
 
-The agent opens a new tab in that existing profile. It disconnects when the run ends and does not intentionally close the Chrome process. CDP control is Chromium-only and provides less complete browser control than a Playwright-launched browser.
+CDP mode still creates a new isolated Playwright browser context for the run, so it does not reuse the existing profile's cookies or signed-in session. The agent disconnects when the run ends and does not intentionally close the Chrome process. CDP control is Chromium-only and provides less complete browser control than a Playwright-launched browser.
 
 ## Agent loop
 
@@ -125,7 +139,7 @@ UPLOAD_FILE=/absolute/path/to/your-file.ext
 npm start -- "https://your-sap-host.example/app" 'Upload $UPLOAD_FILE and verify the document is attached'
 ```
 
-For an `upload` action, the agent accepts any complete uppercase `$NAME` reference in `file_path`, verifies that it resolves to a local file, and calls Playwright's `uploadFile()`. It logs only the environment-variable name, never the path or file contents.
+For an `upload` action, the agent accepts any complete uppercase `$NAME` reference in `file_path`, verifies that it resolves to a local file, and calls Playwright's `setInputFiles()`. It logs only the environment-variable name, never the path or file contents.
 
 The extractor includes iframe documents, so authentication and content modals rendered inside a frame appear in the action list and execute in the correct frame.
 
